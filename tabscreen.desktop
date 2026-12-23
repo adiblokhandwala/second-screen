@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Tablet Screen
+Comment=Use the Android tablet as a second monitor over USB
+Exec=/home/adib/.local/bin/tabscreen --touch
+Icon=input-tablet
+Terminal=true
+Categories=Utility;
+Keywords=tablet;second;monitor;screen;android;usb;
+Actions=notouch;
+
+[Desktop Action notouch]
+Name=Start without touch
+Exec=/home/adib/.local/bin/tabscreen
