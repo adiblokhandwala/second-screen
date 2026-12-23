@@ -467,6 +467,7 @@ class PlasmaScreen(Screen):
         def start(_):
             if 'restore_token' not in keep:
                 log('Plasma is asking for permission: choose "Share virtual screen", tick the box to remember it, and approve')
+            self.before = {o['name']: o.get('priority', 0) for o in self.outputs() if o['enabled']}
             self.ask(first, 'Start', {}, self.started)
         self.ask(first, 'CreateSession', {'session_handle_token': GLib.Variant('s', 's' + secrets.token_hex(6))}, created)
 
@@ -500,6 +501,7 @@ class PlasmaScreen(Screen):
         self.out_name = info.get('mapping_id')
         self.rd = self.session if A.touch else None
         self.set_mode()
+        self.keep_panel()
         # Capturing while Plasma is still setting the screen up gets stuck near 20 fps.
         GLib.timeout_add(1500, self.go, node)
 
@@ -516,10 +518,31 @@ class PlasmaScreen(Screen):
     def kscreen(self, *cmds):
         return subprocess.run(['kscreen-doctor', *(f'output.{self.out_name}.{c}' for c in cmds)], capture_output=True, text=True, timeout=10)
 
-    def info(self, text=None):
+    def outputs(self, text=None):
         if text is None: text = subprocess.run(['kscreen-doctor', '-j'], capture_output=True, text=True, timeout=10).stdout
-        try: return next((o for o in json.loads(text)['outputs'] if o['name'] == self.out_name), None)
-        except (ValueError, KeyError): return None
+        try: return json.loads(text)['outputs']
+        except (ValueError, KeyError): return []
+
+    def info(self, text=None): return next((o for o in self.outputs(text) if o['name'] == self.out_name), None)
+
+    def keep_panel(self):
+        """Turn the laptop's own screen back on if adding the tablet switched it off.
+
+        Plasma can miss the lid opening while the laptop wakes up. It then picks its "lid closed" layout here.
+        """
+        off = [o['name'] for o in self.outputs() if not o['enabled'] and o['name'] in self.before
+               and o['name'].startswith(('eDP', 'LVDS', 'DSI'))]
+        if not off or self.lid_closed(): return
+        order = sorted(self.before, key=self.before.get) + [self.out_name]
+        subprocess.run(['kscreen-doctor', *(f'output.{n}.enable' for n in off),
+                        *(f'output.{n}.priority.{i}' for i, n in enumerate(order, 1))], capture_output=True, timeout=10)
+        log('Plasma switched the laptop screen off; turned it back on')
+
+    def lid_closed(self):
+        try: return Gio.bus_get_sync(Gio.BusType.SYSTEM).call_sync(
+            'org.freedesktop.login1', '/org/freedesktop/login1', 'org.freedesktop.DBus.Properties', 'Get',
+            GLib.Variant('(ss)', ('org.freedesktop.login1.Manager', 'LidClosed')), None, 0, 2000, None).unpack()[0]
+        except GLib.Error: return False
 
     def set_mode(self):
         """Plasma starts virtual screens at 1920x1080@60. Add the mode we need, a hair above the target rate."""
